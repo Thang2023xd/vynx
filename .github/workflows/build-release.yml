@@ -1,4 +1,4 @@
-﻿name: Build and release Vynx
+name: Build and release Vynx
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: vynx-windows-x64
           path: dist/
