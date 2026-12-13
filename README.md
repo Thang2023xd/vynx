@@ -49,6 +49,14 @@ vix.exe pack <package-folder> [-o file.vxpkg]
 Vix packages are folders with `Vynx.Package.json` and a `.vx` entry file, or
 `.vxpkg` archives. See [VIX.md](VIX.md) and [VENXVM.md](VENXVM.md).
 
+## Older `.vx` files
+
+The current runtime supports the core Vynx syntax used by older files:
+`let`, `say`, `ask`, `repeat`, `use`, and `func`, as well as `if`/`else` blocks.
+Files that rely on arbitrary statements or libraries from the previous runtime
+may need edits. The new runtime provides its documented built-in modules and
+Vynx packages; modules made for the previous runtime need to be ported.
+
 ## Build
 
 On Windows with the .NET 8 SDK, run `build_all.bat`. It builds `vynx.exe` and
@@ -57,3 +65,9 @@ required .NET notices into `dist\licenses`. See [BUILD_EXE.md](BUILD_EXE.md).
 
 The project uses the MIT License. Third-party runtime notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Continuous builds
+
+GitHub Actions builds both Windows executables on pushes and pull requests to
+`main`. Each run uploads a `vynx-windows-x64` artifact. Pushing a `v*` tag also
+publishes the executables and license notices as a GitHub Release.

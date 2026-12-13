@@ -33,7 +33,7 @@ echo Build complete:
 echo   %CD%\dist\vynx.exe
 echo   %CD%\dist\vix.exe
 echo   %CD%\dist\licenses\
-pause
+if not defined GITHUB_ACTIONS pause
 exit /b 0
 
 :no_sdk
@@ -43,5 +43,5 @@ goto failed
 :failed
 echo.
 echo Build failed. Check the error above.
-pause
+if not defined GITHUB_ACTIONS pause
 exit /b 1
