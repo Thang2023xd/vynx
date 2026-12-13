@@ -1,0 +1,14 @@
+# VenxVM
+
+VenxVM is built into `vynx.exe`. Each project uses an isolated `.vynxvm`
+environment containing installed Vynx packages.
+
+```powershell
+vynx.exe vm create
+vynx.exe vm info
+vynx.exe vm install .vynxvm .\packages\helper
+vynx.exe vm run .vynxvm .\main.vx
+```
+
+The environment can be named explicitly with `vm create <path>`. Use that same
+path with `vm run` and Vix's `--env` option.

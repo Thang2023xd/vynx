@@ -1,0 +1,8 @@
+# Small agent and tool declarations
+tool normalize_name(value):
+    return text.lower(text.trim(value))
+
+agent greet(name):
+    say "Hello, " + normalize_name(name)
+
+greet("Vynx")

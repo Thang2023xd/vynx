@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.6.0</Version>
+    <AssemblyName>Vynx</AssemblyName>
+    <ApplicationIcon>assets\vynx.ico</ApplicationIcon>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

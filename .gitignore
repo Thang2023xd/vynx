@@ -1,0 +1,16 @@
+# Generated builds and local environments
+/build/
+/dist/
+/bin/
+/obj/
+/.vs/
+/.venv/
+/.vynxvm/
+/.venx/
+*.spec
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

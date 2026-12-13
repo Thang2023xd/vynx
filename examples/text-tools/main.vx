@@ -1,0 +1,2 @@
+func clean(value):
+    return text.lower(text.trim(value))

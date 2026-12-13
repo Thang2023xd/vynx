@@ -1,0 +1,10 @@
+# Vynx demo
+use math
+
+let name = input("Your name: ")
+say "Hello, " + name + "!"
+
+repeat 3 times:
+    say "Vynx is running"
+
+say math.sqrt(144)
