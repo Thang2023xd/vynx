@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem with Vynx or Vix.
+title: "[Bug]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Vynx/Vix version or commit.
+      placeholder: 0.x or commit hash
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 x64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a small `.vx` example and the exact command if relevant.
+      placeholder: What did you run, and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Remove credentials and private information before posting.
+      render: text
+    validations:
+      required: false

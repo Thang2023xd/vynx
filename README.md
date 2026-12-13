@@ -53,9 +53,10 @@ Vix packages are folders with `Vynx.Package.json` and a `.vx` entry file, or
 
 The current runtime supports the core Vynx syntax used by older files:
 `let`, `say`, `ask`, `repeat`, `use`, and `func`, as well as `if`/`else` blocks.
-Files that rely on arbitrary statements or libraries from the previous runtime
-may need edits. The new runtime provides its documented built-in modules and
-Vynx packages; modules made for the previous runtime need to be ported.
+Some older `.vx` files also contain raw statements and expressions accepted by
+the former translator. The current parser does not support those automatically;
+port them to the syntax and modules documented here. The current runtime only
+loads its built-in modules and Vynx packages.
 
 ## Build
 
@@ -65,6 +66,9 @@ required .NET notices into `dist\licenses`. See [BUILD_EXE.md](BUILD_EXE.md).
 
 The project uses the MIT License. Third-party runtime notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
+[SECURITY.md](SECURITY.md), and [SUPPORT.md](SUPPORT.md) for project policies.
 
 ## Continuous builds
 
