@@ -16,19 +16,22 @@ greet("Vynx")
 
 ## Get started
 
-The repository includes self-contained Windows applications in `dist` after
-running `build_all.bat`. The applications do not need the SDK on the target
-computer.
+The Windows installer includes the C# runtime and a compatibility engine based
+on the earlier Vynx translator. The engines run without a separately installed
+runtime. GitHub Actions packages the complete suite, including the PyPI bridge,
+as `setup.exe`.
 
 ```powershell
 cd path\to\your-project
 & "path\to\vynx-suite\dist\vynx.exe" vm create
-& "path\to\vynx-suite\dist\vix.exe" list
+& "path\to\vynx-suite\dist\vix.exe" install requests
 & "path\to\vynx-suite\dist\vynx.exe" vm run .vynxvm .\main.vx
 ```
 
-VynxVM creates an isolated `.vynxvm` folder in the project. Vix manages Vynx
-packages in that same environment.
+VynxVM creates an isolated `.vynxvm` folder in the project. Vix installs PyPI
+packages into that environment, and Vynx routes files using imports or syntax
+outside the C# runtime's supported set to the compatibility engine. Both layers
+read the same project packages.
 
 ## Commands
 
@@ -40,33 +43,33 @@ vynx.exe vm create [path]
 vynx.exe vm info [path]
 vynx.exe vm run <environment> <file.vx> [arguments]
 vynx.exe vm install <environment> <package-source>
-vix.exe install <folder|file.vxpkg|https-url>
+vix.exe install <package-name|folder|file.vxpkg>
 vix.exe list
-vix.exe remove <package-name>
+vix.exe uninstall <package-name>
+vix.exe show <package-name>
+vix.exe freeze
 vix.exe pack <package-folder> [-o file.vxpkg]
 ```
 
-Vix packages are folders with `Vynx.Package.json` and a `.vx` entry file, or
+Bare package names are resolved from PyPI. Vynx-native packages can also be
+installed from folders with `Vynx.Package.json` and a `.vx` entry file, or from
 `.vxpkg` archives. See [VIX.md](VIX.md) and [VENXVM.md](VENXVM.md).
 
 ## Older `.vx` files
 
-The current runtime supports the core Vynx syntax used by older files:
-`let`, `say`, `ask`, `repeat`, `use`, and `func`, as well as `if`/`else` blocks.
-Common additional forms are supported too: bare assignments, `print(...)`,
-`import`/`from ... import ...`, `def`, `for`, `while`, `elif`, tuple and
-dictionary literals, keyword arguments, `break`, `continue`, and `pass`. Older
-files may still use statements or modules outside this compatibility set; port
-those to Vynx syntax or a Vynx package. The runtime loads built-in modules and
-Vynx packages.
+The C# runtime handles the compact native syntax. The compatibility engine
+handles earlier translator syntax and broader Python-compatible source, and
+can import packages installed by Vix. Unsupported features of the host language
+and platform-specific packages can still require changes to a project.
 
 ## Build
 
-On Windows with the .NET 8 SDK, run `build_all.bat`. It builds `vynx.exe` and
-`vix.exe` as self-contained single files with separate icons, then copies the
-required .NET notices into `dist\licenses`. See [BUILD_EXE.md](BUILD_EXE.md).
+The C# executables can be built with the .NET 8 SDK using `build_all.bat`.
+GitHub Actions also packages the compatibility engines and creates the full
+Windows installer. See [BUILD_EXE.md](BUILD_EXE.md).
 
-The project uses the MIT License. Third-party runtime notices are in
+The project uses the MIT License except for the earlier Vynx compatibility
+source, which retains its original license. Runtime notices are in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md),
@@ -74,6 +77,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## Continuous builds
 
-GitHub Actions builds both Windows executables and `dist\setup.exe` on pushes
-and pull requests to `main`, then uploads a `vynx-windows-x64` artifact.
-Pushing a `v*` tag also publishes `setup.exe` as a GitHub Release asset.
+GitHub Actions builds the Windows executables, compatibility engines and
+`dist\setup.exe` on pushes and pull requests to `main`, then uploads a
+`vynx-windows-x64` artifact. Pushing a `v*` tag also publishes `setup.exe` as a
+GitHub Release asset.

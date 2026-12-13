@@ -1,0 +1,6 @@
+Vynx 0.4.0
+Copyright (c) 2026 Vynx Project. All rights reserved.
+
+Unless otherwise agreed in writing by the copyright holder, this software is provided
+for use and evaluation without warranty of any kind, express or implied. The copyright
+notice must be retained in copies or substantial portions of the software.

@@ -24,6 +24,7 @@ internal static class ProjectEnvironment
             throw new VynxException($"folder is not a Vynx environment: {root}; choose an empty folder or use --clear");
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(Path.Combine(root, "packages"));
+        Directory.CreateDirectory(Path.Combine(root, "site-packages"));
         var metadata = Path.Combine(root, MetadataFile);
         if (!File.Exists(metadata))
         {
@@ -40,6 +41,7 @@ internal static class ProjectEnvironment
     }
 
     public static string PackagesPath(string path) => Path.Combine(Resolve(path), "packages");
+    public static string SitePackagesPath(string path) => Path.Combine(Resolve(path), "site-packages");
 
     public static bool IsInstalled(string envPath, string packageName)
     {
@@ -85,13 +87,7 @@ internal static class ProjectEnvironment
         Directory.CreateDirectory(staged);
         try
         {
-            if (IsBundledPackage(packageSource))
-            {
-                var bundledManifest = new PackageManifest("save-thread-result", "0.1.1-vynx.1", "main.vx");
-                File.WriteAllText(Path.Combine(staged, PackageManifestFile), JsonSerializer.Serialize(bundledManifest, JsonOptions));
-                File.WriteAllText(Path.Combine(staged, "main.vx"), "# Native thread result support is built into the Vynx runtime.\n");
-            }
-            else if (Directory.Exists(packageSource)) CopyDirectory(packageSource, staged);
+            if (Directory.Exists(packageSource)) CopyDirectory(packageSource, staged);
             else if (File.Exists(packageSource) && packageSource.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase)) ExtractPackage(packageSource, staged);
             else throw new VynxException($"package source not found or unsupported: {source}");
 
@@ -193,22 +189,6 @@ internal static class ProjectEnvironment
         if (!Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")) throw new VynxException($"invalid package name '{name}'");
     }
 
-    private static bool IsBundledPackage(string source)
-    {
-        var name = source.Trim();
-        var versionSeparator = name.IndexOf("==", StringComparison.Ordinal);
-        if (versionSeparator >= 0)
-        {
-            if (!name[..versionSeparator].Replace('_', '-').Equals("save-thread-result", StringComparison.OrdinalIgnoreCase)) return false;
-            var requestedVersion = name[(versionSeparator + 2)..];
-            if (requestedVersion is not "0.1.1.post1" and not "0.1.1-vynx.1")
-                throw new VynxException($"save-thread-result compatibility package version '{requestedVersion}' is unavailable");
-            name = name[..versionSeparator];
-        }
-        return name.Equals("save-thread-result", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("save_thread_result", StringComparison.OrdinalIgnoreCase);
-    }
-
     private static void ExtractPackage(string archive, string destination)
     {
         using var zip = ZipFile.OpenRead(archive);
@@ -271,17 +251,27 @@ internal static class VmCli
             case "info":
             {
                 var path = ProjectEnvironment.Resolve(args.Length > 1 ? args[1] : ".vynxvm");
-                var ready = ProjectEnvironment.Exists(path);
+                var ready = ProjectEnvironment.Exists(path) || LegacyEngine.HasPythonEnvironment(path);
                 Console.WriteLine(ready ? $"VenxVM: ready ({path})" : "VenxVM: not found");
                 return ready ? 0 : 1;
             }
             case "install":
                 if (args.Length < 3) throw new VynxException("Usage: vynx vm install <environment> <package-source>");
-                foreach (var source in args.Skip(2)) ProjectEnvironment.Install(args[1], source);
-                return 0;
+            {
+                if (!ProjectEnvironment.Exists(args[1]) && !LegacyEngine.HasPythonEnvironment(args[1])) ProjectEnvironment.Create(args[1]);
+                var sources = args.Skip(2).ToArray();
+                var native = sources.Where(source => Directory.Exists(source)
+                    || (File.Exists(source) && source.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase))
+                    || (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.AbsolutePath.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase))).ToArray();
+                var remote = sources.Where(source => !native.Contains(source, StringComparer.Ordinal)).ToArray();
+                if (native.Length > 0 && !ProjectEnvironment.Exists(args[1]))
+                    throw new VynxException("native Vynx packages require an environment created by 'vynx vm create'");
+                foreach (var source in native) ProjectEnvironment.Install(args[1], source);
+                return remote.Length == 0 ? 0 : LegacyEngine.RunVix(["install", .. remote], args[1]);
+            }
             case "run":
                 if (args.Length < 3) throw new VynxException("Usage: vynx vm run <environment> <file.vx> [arguments]");
-                if (!ProjectEnvironment.Exists(args[1])) throw new VynxException("environment not found; run 'vynx vm create' first");
+                if (!ProjectEnvironment.Exists(args[1]) && !LegacyEngine.HasPythonEnvironment(args[1])) throw new VynxException("environment not found; run 'vynx vm create' first");
                 return Program.RunFile(args[2], args[1], args.Skip(3).ToArray());
             default:
                 throw new VynxException($"unknown vm command '{args[0]}'");
@@ -305,28 +295,43 @@ internal static class VixCli
         if (values.Count == 0 || values[0] is "help" or "--help")
         {
             Console.WriteLine("Vix - Vynx package manager");
-            Console.WriteLine("Usage: vix [--env PATH] <install|list|uninstall|pack>");
-            Console.WriteLine("Install from the built-in catalog, a folder, a .vxpkg archive, or an HTTPS URL.");
-            Console.WriteLine("Bundled compatibility package: save-thread-result");
+            Console.WriteLine("Usage: vix [--env PATH] <install|list|uninstall|show|freeze|pack>");
+            Console.WriteLine("PyPI is the default source; Vynx packages can also come from folders or .vxpkg archives.");
             return 0;
         }
-        if (!ProjectEnvironment.Exists(envPath)) ProjectEnvironment.Create(envPath);
+        var managedEnvironment = ProjectEnvironment.Exists(envPath);
+        if (!managedEnvironment && !LegacyEngine.HasPythonEnvironment(envPath)) ProjectEnvironment.Create(envPath);
         switch (values[0])
         {
             case "install":
-                if (values.Count < 2) throw new VynxException("Usage: vix install <folder|file.vxpkg|https-url>");
-                foreach (var source in values.Skip(1)) ProjectEnvironment.Install(envPath, source);
-                return 0;
+            {
+                if (values.Count < 2) throw new VynxException("Usage: vix install <package-spec|folder|file.vxpkg>");
+                var sources = values.Skip(1).ToArray();
+                var native = sources.Where(IsNativePackageSource).ToArray();
+                var remote = sources.Where(source => !IsNativePackageSource(source)).ToArray();
+                if (native.Length > 0 && !ProjectEnvironment.Exists(envPath))
+                    throw new VynxException("native Vynx packages require an environment created by 'vynx vm create'");
+                foreach (var source in native) ProjectEnvironment.Install(envPath, source);
+                return remote.Length == 0 ? 0 : LegacyEngine.RunVix(["install", .. remote], envPath);
+            }
             case "list":
-                var packages = ProjectEnvironment.List(envPath);
-                if (packages.Count == 0) Console.WriteLine("No Vynx packages installed.");
-                foreach (var package in packages) Console.WriteLine($"{package.Name} {package.Version}");
-                return 0;
+                IReadOnlyList<InstalledPackage> packages = ProjectEnvironment.Exists(envPath) ? ProjectEnvironment.List(envPath) : Array.Empty<InstalledPackage>();
+                Console.WriteLine("Vynx packages:");
+                if (packages.Count == 0) Console.WriteLine("  (none)");
+                foreach (var package in packages) Console.WriteLine($"  {package.Name} {package.Version}");
+                Console.WriteLine("PyPI packages:");
+                return LegacyEngine.RunVix(["list", .. values.Skip(1)], envPath);
             case "remove":
             case "uninstall":
-                if (values.Count < 2) throw new VynxException("Usage: vix remove <package-name>");
-                foreach (var name in values.Skip(1)) ProjectEnvironment.Remove(envPath, name);
-                return 0;
+            {
+                if (values.Count < 2) throw new VynxException("Usage: vix uninstall <package-name> [...]");
+                var native = ProjectEnvironment.Exists(envPath)
+                    ? values.Skip(1).Where(name => Directory.Exists(Path.Combine(ProjectEnvironment.PackagesPath(envPath), name))).ToArray()
+                    : Array.Empty<string>();
+                var pypi = values.Skip(1).Where(name => !native.Contains(name, StringComparer.OrdinalIgnoreCase)).ToArray();
+                foreach (var name in native) ProjectEnvironment.Remove(envPath, name);
+                return pypi.Length == 0 ? 0 : LegacyEngine.RunVix(["uninstall", .. pypi], envPath);
+            }
             case "pack":
                 if (values.Count < 2) throw new VynxException("Usage: vix pack <package-folder> [-o output.vxpkg]");
                 var sourceDirectory = values[1];
@@ -337,7 +342,16 @@ internal static class VixCli
                 ProjectEnvironment.Pack(sourceDirectory, output);
                 return 0;
             default:
-                throw new VynxException($"unknown Vix command '{values[0]}'");
+                return LegacyEngine.RunVix(values, envPath);
         }
+    }
+
+    private static bool IsNativePackageSource(string source)
+    {
+        if (Directory.Exists(source)) return true;
+        if (File.Exists(source)) return source.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase);
+        return Uri.TryCreate(source, UriKind.Absolute, out var uri)
+            && uri.Scheme is "https" or "http"
+            && uri.AbsolutePath.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase);
     }
 }

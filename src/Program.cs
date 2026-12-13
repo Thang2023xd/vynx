@@ -5,7 +5,7 @@ namespace Vynx;
 
 internal static class Program
 {
-    private const string Version = "0.6.0";
+    private const string Version = "0.7.0";
 
     public static int Main(string[] args)
     {
@@ -28,7 +28,8 @@ internal static class Program
             if (args[0] is "-c" or "--command")
             {
                 if (args.Length < 2) throw new VynxException("Give code after -c.");
-                return RunSource(string.Join(' ', args.Skip(1)), "<command>", null);
+                var environment = AutoEnvironment();
+                return RunSource(string.Join(' ', args.Skip(1)), "<command>", environment);
             }
             if (args[0] == "run")
             {
@@ -39,7 +40,11 @@ internal static class Program
             {
                 if (args.Length != 2) throw new VynxException("Usage: vynx check <file.vx>");
                 var source = File.ReadAllText(args[1], Encoding.UTF8);
-                _ = new VynxParser(source, args[1]).Parse();
+                var environment = AutoEnvironment();
+                if (LegacyEngine.NeedsLegacy(source, environment, Path.GetDirectoryName(Path.GetFullPath(args[1]))))
+                    return LegacyEngine.CheckFile(args[1]);
+                try { _ = new VynxParser(source, args[1]).Parse(); }
+                catch (VynxException) when (LegacyEngine.IsAvailable) { return LegacyEngine.CheckFile(args[1]); }
                 Console.WriteLine($"Vynx: syntax is valid ({args[1]})");
                 return 0;
             }
@@ -54,7 +59,7 @@ internal static class Program
         }
         catch (VynxException ex)
         {
-            Console.Error.WriteLine($"Vynx: {ex.Message}");
+            Console.Error.WriteLine($"{(isVix ? "Vix" : "Vynx")}: {ex.Message}");
             return 2;
         }
         catch (ReturnSignal)
@@ -74,16 +79,39 @@ internal static class Program
         var path = Path.GetFullPath(fileName);
         if (!File.Exists(path)) throw new VynxException($"File not found: {path}");
         var source = File.ReadAllText(path, Encoding.UTF8);
-        var activeEnvironment = envPath ?? (ProjectEnvironment.Exists(".vynxvm") ? ".vynxvm" : null);
-        return RunSource(source, path, activeEnvironment, scriptArgs);
+        var activeEnvironment = envPath ?? AutoEnvironment();
+        if (LegacyEngine.NeedsLegacy(source, activeEnvironment, Path.GetDirectoryName(path)))
+            return LegacyEngine.RunFile(path, activeEnvironment, scriptArgs ?? []);
+        IReadOnlyList<VynxStatement> program;
+        try { program = new VynxParser(source, path).Parse(); }
+        catch (VynxException) when (LegacyEngine.IsAvailable)
+        {
+            return LegacyEngine.RunFile(path, activeEnvironment, scriptArgs ?? []);
+        }
+        var runtime = new VynxRuntime(activeEnvironment, Path.GetDirectoryName(path) ?? Environment.CurrentDirectory, scriptArgs ?? []);
+        runtime.Execute(program);
+        return 0;
     }
 
     internal static int RunSource(string source, string fileName, string? envPath, string[]? scriptArgs = null)
     {
-        var program = new VynxParser(source, fileName).Parse();
+        if (LegacyEngine.NeedsLegacy(source, envPath, Path.GetDirectoryName(Path.GetFullPath(fileName))))
+            return LegacyEngine.RunCode(source, envPath, Path.GetDirectoryName(Path.GetFullPath(fileName)) ?? Environment.CurrentDirectory);
+        IReadOnlyList<VynxStatement> program;
+        try { program = new VynxParser(source, fileName).Parse(); }
+        catch (VynxException) when (LegacyEngine.IsAvailable)
+        {
+            return LegacyEngine.RunCode(source, envPath, Path.GetDirectoryName(Path.GetFullPath(fileName)) ?? Environment.CurrentDirectory);
+        }
         var runtime = new VynxRuntime(envPath, Path.GetDirectoryName(Path.GetFullPath(fileName)) ?? Environment.CurrentDirectory, scriptArgs ?? []);
         runtime.Execute(program);
         return 0;
+    }
+
+    private static string? AutoEnvironment()
+    {
+        var candidate = Environment.GetEnvironmentVariable("VYNX_ENV") ?? ".vynxvm";
+        return ProjectEnvironment.Exists(candidate) || LegacyEngine.HasPythonEnvironment(candidate) ? candidate : null;
     }
 
     private static int Repl()
@@ -117,7 +145,7 @@ internal static class Program
         Console.WriteLine("  vynx check <file.vx>         Check source syntax");
         Console.WriteLine("  vynx -c <code>               Run inline Vynx code");
         Console.WriteLine("  vynx vm <command>            Manage a project environment");
-        Console.WriteLine("  vynx vix <command>           Manage Vynx-native packages");
+        Console.WriteLine("  vynx vix <command>           Manage project and PyPI packages");
     }
 }
 

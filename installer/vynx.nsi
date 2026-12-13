@@ -9,7 +9,7 @@ ${StrStr}
 ${UnStrRep}
 
 !ifndef AppVersion
-  !define AppVersion "0.6.0"
+  !define AppVersion "0.7.0"
 !endif
 
 !define AppName "Vynx Suite"
@@ -54,6 +54,9 @@ Section "Vynx Suite (required)" SecMain
   SetOutPath "$INSTDIR"
   File "${RepoRoot}\dist\vynx.exe"
   File "${RepoRoot}\dist\vix.exe"
+  SetOutPath "$INSTDIR\internal"
+  File /r "${RepoRoot}\dist\internal\*"
+  SetOutPath "$INSTDIR"
   File /r "${RepoRoot}\dist\licenses\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\VynxSuite" "InstallDir" "$INSTDIR"

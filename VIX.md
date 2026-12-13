@@ -1,17 +1,26 @@
-# Vix packages
+# Vix package manager
 
-Vix installs Vynx-native packages from the built-in catalog, a local folder, a
-`.vxpkg` archive, or an HTTPS URL ending in `.vxpkg`.
-
-The first compatibility package in the catalog is `save-thread-result`:
+Vix resolves regular package names from PyPI and installs them into the current
+project's `.vynxvm` environment. Use familiar commands:
 
 ```powershell
-vix install save-thread-result
+vix install requests
+vix install save-thread-result==0.1.1.post1
+vix list
+vix show requests
+vix uninstall requests
+vix freeze
 ```
 
-It provides `ThreadWithResult`, which runs a Vynx function on a background
-thread and exposes its return value through `.result`. The old import style is
-supported:
+Requirements files and pip install options are passed through:
+
+```powershell
+vix install -r requirements.txt
+vix install "httpx>=0.27"
+```
+
+Installed packages are available through the compatibility engine, which
+understands the earlier translator syntax and imports. For example:
 
 ```text
 from save_thread_result import ThreadWithResult
@@ -22,11 +31,12 @@ func add(left, right):
 worker = ThreadWithResult(target=add, args=(20, 22), kwargs={})
 worker.start()
 worker.join()
-say worker.result
+print(worker.result)
 ```
 
-A package folder contains an entry file such as `main.vx`. Vix can create the
-manifest while packing, or you can add `Vynx.Package.json` yourself:
+Vynx-native packages are also supported. A package folder contains an entry
+file such as `main.vx`; Vix can create the manifest while packing, or you can
+add `Vynx.Package.json` yourself:
 
 ```json
 {
@@ -44,5 +54,5 @@ vix uninstall text-tools
 ```
 
 Vix uses `.vynxvm` in the current project by default. Select another environment
-with `VYNX_ENV` or `--env <path>`. Installed modules are available to
-`vynx run` from that project or to `vynx vm run` with an explicit environment.
+with `VYNX_ENV` or `--env <path>`. Packages installed there are available to
+`vynx run` from that project and to `vynx vm run` with an explicit environment.

@@ -27,6 +27,7 @@ echo [Vynx Suite] Copying legal notices...
 copy /Y LICENSE dist\licenses\Vynx-MIT.txt >nul
 copy /Y licenses\dotnet\LICENSE.txt dist\licenses\DotNet-LICENSE.txt >nul
 copy /Y licenses\dotnet\ThirdPartyNotices.txt dist\licenses\DotNet-ThirdPartyNotices.txt >nul
+copy /Y THIRD_PARTY_NOTICES.md dist\licenses\THIRD_PARTY_NOTICES.md >nul
 
 echo.
 echo Build complete:

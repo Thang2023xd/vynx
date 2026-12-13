@@ -1,4 +1,4 @@
-﻿name: Build and release Vynx
+name: Build and release Vynx
 
 on:
   push:
@@ -25,6 +25,44 @@ jobs:
       - name: Build Vynx and Vix
         run: cmd /c build_all.bat
 
+      - name: Set up compatibility build tools
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Assemble compatibility runtime
+        shell: pwsh
+        run: |
+          python -m pip install -r compat/requirements-build.txt
+          uv python install 3.12 --install-dir build/embedded-python
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $embeddedPython = Get-ChildItem build/embedded-python -Recurse -File -Filter python.exe | Select-Object -First 1
+          if ($null -eq $embeddedPython) { throw "The bundled runtime was not downloaded." }
+          New-Item -ItemType Directory -Force dist/internal/runtime | Out-Null
+          Copy-Item "$($embeddedPython.DirectoryName)\*" dist/internal/runtime -Recurse -Force
+          Copy-Item compat/vynx_legacy.py dist/internal/
+          Copy-Item compat/vix_pypi.py dist/internal/
+          New-Item -ItemType Directory -Force dist/licenses/Python | Out-Null
+          Copy-Item compat/LEGACY-LICENSE.txt dist/licenses/Legacy-Vynx-LICENSE.txt
+          Copy-Item compat/VIX-LICENSE.txt dist/licenses/Vix-LICENSE.txt
+          $runtimePython = "dist/internal/runtime/python.exe"
+          & $runtimePython -m pip --version
+          if ($LASTEXITCODE -ne 0) { throw "The bundled runtime does not include pip." }
+          & $runtimePython -c "from pathlib import Path; [compile(Path(name).read_text(encoding='utf-8'), name, 'exec') for name in ('compat/vynx_legacy.py', 'compat/vix_pypi.py')]"
+          if ($LASTEXITCODE -ne 0) { throw "The compatibility sources could not be compiled." }
+          $pythonRoot = $embeddedPython.DirectoryName
+          if (Test-Path "$pythonRoot/LICENSE.txt") { Copy-Item "$pythonRoot/LICENSE.txt" dist/licenses/Python/LICENSE.txt }
+          if (Test-Path "$pythonRoot/LICENSES") { Copy-Item "$pythonRoot/LICENSES" dist/licenses/Python/ -Recurse -Force }
+          $pipRoot = & $runtimePython -c "import pathlib, pip; print(pathlib.Path(pip.__file__).parent)"
+          $pipInfo = & $runtimePython -c "import importlib.metadata as m; print(m.distribution('pip')._path)"
+          foreach ($scanRoot in @($pipRoot, $pipInfo)) {
+            Get-ChildItem $scanRoot -Recurse -File -Include LICENSE,LICENSE.txt,COPYING,NOTICE,NOTICE.txt | ForEach-Object {
+              $relative = $_.FullName.Substring($scanRoot.Length).TrimStart('\','/')
+              $destination = Join-Path (Join-Path dist/licenses/Python/pip (Split-Path $scanRoot -Leaf)) $relative
+              New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
+              Copy-Item $_.FullName $destination
+            }
+          }
       - name: Set up NSIS
         uses: nsis-dev/setup-nsis@v1
         with:
@@ -34,7 +72,7 @@ jobs:
         shell: pwsh
         working-directory: installer
         run: |
-          $version = "0.6.0"
+          $version = "0.7.0"
           if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') { $version = $Matches[1] }
           & makensis "/DAppVersion=$version" vynx.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
