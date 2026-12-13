@@ -25,6 +25,19 @@ jobs:
       - name: Build Vynx and Vix
         run: cmd /c build_all.bat
 
+      - name: Set up NSIS
+        uses: nsis-dev/setup-nsis@v1
+        with:
+          version: "3.13"
+
+      - name: Build setup.exe
+        shell: pwsh
+        run: |
+          $version = "0.6.0"
+          if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') { $version = $Matches[1] }
+          & makensis "/DAppVersion=$version" installer/vynx.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v6
         with:
@@ -50,8 +63,4 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            dist/vynx.exe
-            dist/vix.exe
-            dist/licenses/Vynx-MIT.txt
-            dist/licenses/DotNet-LICENSE.txt
-            dist/licenses/DotNet-ThirdPartyNotices.txt
+            dist/setup.exe

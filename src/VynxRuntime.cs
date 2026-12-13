@@ -10,6 +10,7 @@ internal sealed class VynxRuntime
     private readonly string[] _arguments;
     private readonly Dictionary<string, ModuleValue> _moduleCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Scope _root;
+    private int _loopDepth;
 
     public VynxRuntime(string? environmentPath, string workingDirectory, string[] arguments)
     {
@@ -31,6 +32,7 @@ internal sealed class VynxRuntime
             {
                 case LetStatement let:
                     if (let.IsSet) scope.Assign(let.Name, Evaluate(let.Value, scope));
+                    else if (let.IsImplicit) scope.SetLocal(let.Name, Evaluate(let.Value, scope));
                     else scope.Define(let.Name, Evaluate(let.Value, scope));
                     break;
                 case SayStatement say:
@@ -42,27 +44,78 @@ internal sealed class VynxRuntime
                     scope.Define(ask.Name, ConvertInput(input, ask.Type));
                     break;
                 case UseStatement use:
-                    scope.Define(use.Module.Split('.').Last(), LoadModule(use.Module, scope));
+                {
+                    var module = LoadModule(use.Module, scope);
+                    scope.Define(use.Alias ?? use.Member ?? use.Module.Split('.').Last(), use.Member is null ? module : GetMember(module, use.Member));
                     break;
+                }
                 case RepeatStatement repeat:
                     var count = checked((int)Math.Truncate(ToNumber(Evaluate(repeat.Count, scope))));
                     if (count < 0 || count > 1_000_000) throw new VynxException("repeat count must be between 0 and 1000000");
-                    for (var i = 0; i < count; i++)
+                    _loopDepth++;
+                    try
                     {
-                        var loopScope = new Scope(scope, scope.BaseDirectory);
-                        loopScope.Define("_vx_i", (double)i);
-                        ExecuteBlock(repeat.Body, loopScope);
+                        for (var i = 0; i < count; i++)
+                        {
+                            scope.SetLocal("_vx_i", (double)i);
+                            try { ExecuteBlock(repeat.Body, scope); }
+                            catch (ContinueSignal) { }
+                            catch (BreakSignal) { break; }
+                        }
                     }
+                    finally { _loopDepth--; }
                     break;
+                case ForStatement forLoop:
+                {
+                    var items = Evaluate(forLoop.Values, scope) as List<object?>
+                        ?? throw new VynxException("for loop expects a list or range");
+                    _loopDepth++;
+                    try
+                    {
+                        foreach (var item in items)
+                        {
+                            scope.SetLocal(forLoop.Name, item);
+                            try { ExecuteBlock(forLoop.Body, scope); }
+                            catch (ContinueSignal) { }
+                            catch (BreakSignal) { break; }
+                        }
+                    }
+                    finally { _loopDepth--; }
+                    break;
+                }
+                case WhileStatement whileLoop:
+                {
+                    _loopDepth++;
+                    try
+                    {
+                        var iterations = 0;
+                        while (IsTruthy(Evaluate(whileLoop.Condition, scope)))
+                        {
+                            if (++iterations > 1_000_000) throw new VynxException("while loop exceeded 1000000 iterations");
+                            try { ExecuteBlock(whileLoop.Body, scope); }
+                            catch (ContinueSignal) { }
+                            catch (BreakSignal) { break; }
+                        }
+                    }
+                    finally { _loopDepth--; }
+                    break;
+                }
                 case IfStatement conditional:
-                    ExecuteBlock(IsTruthy(Evaluate(conditional.Condition, scope)) ? conditional.Then : conditional.Else,
-                        new Scope(scope, scope.BaseDirectory));
+                    ExecuteBlock(IsTruthy(Evaluate(conditional.Condition, scope)) ? conditional.Then : conditional.Else, scope);
                     break;
                 case FunctionStatement function:
                     scope.Define(function.Name, new UserFunction(function.Kind, function.Name, function.Parameters, function.Body, scope));
                     break;
                 case ReturnStatement ret:
                     throw new ReturnSignal(ret.Value is null ? null : Evaluate(ret.Value, scope));
+                case BreakStatement:
+                    if (_loopDepth == 0) throw new VynxException("break can only be used inside a loop");
+                    throw new BreakSignal();
+                case ContinueStatement:
+                    if (_loopDepth == 0) throw new VynxException("continue can only be used inside a loop");
+                    throw new ContinueSignal();
+                case PassStatement:
+                    break;
                 case ExpressionStatement expression:
                     _ = Evaluate(expression.Value, scope);
                     break;
@@ -81,9 +134,24 @@ internal sealed class VynxRuntime
         MemberExpression member => GetMember(Evaluate(member.Target, scope), member.Name),
         IndexExpression index => GetIndex(Evaluate(index.Target, scope), Evaluate(index.Index, scope)),
         ListExpression list => list.Items.Select(x => Evaluate(x, scope)).ToList(),
+        DictionaryExpression dictionary => dictionary.Items.ToDictionary(x => Format(Evaluate(x.Key, scope)), x => Evaluate(x.Value, scope), StringComparer.Ordinal),
         CallExpression call => Call(Evaluate(call.Target, scope), call.Arguments.Select(x => Evaluate(x, scope)).ToArray()),
+        NamedCallExpression call => EvaluateNamedCall(call, scope),
         _ => throw new VynxException("unsupported expression")
     };
+
+    private object? EvaluateNamedCall(NamedCallExpression call, Scope scope)
+    {
+        var positional = new List<object?>();
+        var named = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var argument in call.Arguments)
+        {
+            var value = Evaluate(argument.Value, scope);
+            if (argument.Name is null) positional.Add(value);
+            else if (!named.TryAdd(argument.Name, value)) throw new VynxException($"argument '{argument.Name}' was supplied more than once");
+        }
+        return Call(Evaluate(call.Target, scope), positional, named);
+    }
 
     private object? EvaluateUnary(UnaryExpression expression, Scope scope)
     {
@@ -123,22 +191,39 @@ internal sealed class VynxRuntime
         };
     }
 
-    private object? Call(object? target, IReadOnlyList<object?> arguments)
+    private object? Call(object? target, IReadOnlyList<object?> arguments) => Call(target, arguments, new Dictionary<string, object?>());
+
+    private object? Call(object? target, IReadOnlyList<object?> arguments, IReadOnlyDictionary<string, object?> namedArguments)
     {
         return target switch
         {
-            BuiltinFunction builtin => builtin.Invoke(arguments),
-            UserFunction function => Invoke(function, arguments),
+            BuiltinFunction builtin when namedArguments.Count == 0 => builtin.Invoke(arguments),
+            BuiltinFunction => throw new VynxException("this built-in does not accept named arguments"),
+            NamedBuiltinFunction builtin => builtin.Invoke(arguments, namedArguments),
+            UserFunction function => Invoke(function, arguments, namedArguments),
             _ => throw new VynxException("this value cannot be called")
         };
     }
 
-    private object? Invoke(UserFunction function, IReadOnlyList<object?> arguments)
+    private object? Invoke(UserFunction function, IReadOnlyList<object?> arguments, IReadOnlyDictionary<string, object?>? namedArguments = null)
     {
-        if (arguments.Count != function.Parameters.Count)
+        namedArguments ??= new Dictionary<string, object?>();
+        if (arguments.Count > function.Parameters.Count)
             throw new VynxException($"{function.Kind} '{function.Name}' expects {function.Parameters.Count} argument(s), received {arguments.Count}");
         var local = new Scope(function.Closure, function.Closure.BaseDirectory);
-        for (var i = 0; i < arguments.Count; i++) local.Define(function.Parameters[i], arguments[i]);
+        for (var i = 0; i < function.Parameters.Count; i++)
+        {
+            var parameter = function.Parameters[i];
+            if (i < arguments.Count)
+            {
+                if (namedArguments.ContainsKey(parameter)) throw new VynxException($"argument '{parameter}' was supplied more than once");
+                local.Define(parameter, arguments[i]);
+            }
+            else if (namedArguments.TryGetValue(parameter, out var value)) local.Define(parameter, value);
+            else throw new VynxException($"{function.Kind} '{function.Name}' is missing argument '{parameter}'");
+        }
+        foreach (var name in namedArguments.Keys)
+            if (!function.Parameters.Contains(name, StringComparer.Ordinal)) throw new VynxException($"{function.Kind} '{function.Name}' has no parameter '{name}'");
         try
         {
             ExecuteBlock(function.Body, local);
@@ -190,7 +275,7 @@ internal sealed class VynxRuntime
         return module;
     }
 
-    private static ModuleValue? CreateBuiltinModule(string name)
+    private ModuleValue? CreateBuiltinModule(string name)
     {
         var module = new ModuleValue();
         switch (name)
@@ -230,6 +315,28 @@ internal sealed class VynxRuntime
                 module.Set("stringify", Fn(a => JsonSerializer.Serialize(a.Count == 0 ? null : a[0])));
                 module.Set("parse", Fn(a => JsonSerializer.Deserialize<object>(Str(a, 0))));
                 return module;
+            case "save_thread_result":
+                if (_environmentPath is null || !ProjectEnvironment.IsInstalled(_environmentPath, "save-thread-result")) return null;
+                module.Set("ThreadWithResult", new NamedBuiltinFunction((positional, named) =>
+                {
+                    var target = GetNamedOrPositional(positional, named, "target", 0);
+                    var rawArgs = GetOptionalNamedOrPositional(positional, named, "args", 1);
+                    var rawKwargs = GetOptionalNamedOrPositional(positional, named, "kwargs", 2);
+                    var group = GetOptionalNamedOrPositional(positional, named, "group", -1);
+                    var nameValue = GetOptionalNamedOrPositional(positional, named, "name", -1);
+                    var daemonValue = GetOptionalNamedOrPositional(positional, named, "daemon", -1);
+                    if (group is not null) throw new VynxException("ThreadWithResult group must be null");
+                    var argsValue = rawArgs is null ? [] : rawArgs as List<object?> ?? throw new VynxException("ThreadWithResult args must be a list or tuple");
+                    var kwargsValue = rawKwargs is null ? new Dictionary<string, object?>() : rawKwargs as Dictionary<string, object?> ?? throw new VynxException("ThreadWithResult kwargs must be a dictionary");
+                    if (positional.Count > 3) throw new VynxException("ThreadWithResult accepts target, args, and kwargs");
+                    foreach (var key in named.Keys)
+                        if (key is not "target" and not "args" and not "kwargs" and not "group" and not "name" and not "daemon")
+                            throw new VynxException($"ThreadWithResult has no argument '{key}'");
+                    var daemon = daemonValue is null ? false : daemonValue is bool flag ? flag : throw new VynxException("ThreadWithResult daemon must be true or false");
+                    var name = nameValue is null ? null : Format(nameValue);
+                    return new ThreadResultValue(() => target is null ? null : Call(target, argsValue, kwargsValue), name, daemon);
+                }));
+                return module;
             default:
                 return null;
         }
@@ -238,6 +345,13 @@ internal sealed class VynxRuntime
     private static void AddBuiltins(Scope scope)
     {
         scope.Define("input", Fn(a => { if (a.Count > 0) Console.Write(Format(a[0])); return Console.ReadLine() ?? ""; }));
+        scope.Define("print", Fn(a => { Console.WriteLine(string.Join(" ", a.Select(Format))); return null; }));
+        scope.Define("getattr", Fn(a =>
+        {
+            if (a.Count < 2) throw new VynxException("getattr expects an object and member name");
+            try { return GetMember(a[0], Format(a[1])); }
+            catch (VynxException) { if (a.Count > 2) return a[2]; throw; }
+        }));
         scope.Define("len", Fn(a => a[0] switch { string s => (double)s.Length, List<object?> l => (double)l.Count, ModuleValue m => (double)m.Count, _ => throw new VynxException("len expects text, a list, or a module") }));
         scope.Define("str", Fn(a => Format(a[0])));
         scope.Define("number", Fn(a => ToNumber(a[0])));
@@ -267,6 +381,8 @@ internal sealed class VynxRuntime
     private static object? GetMember(object? target, string name) => target switch
     {
         ModuleValue module => module.Get(name),
+        ThreadResultValue thread => thread.GetMember(name),
+        Dictionary<string, object?> dictionary when dictionary.TryGetValue(name, out var value) => value,
         _ => throw new VynxException($"value has no member '{name}'")
     };
 
@@ -287,6 +403,19 @@ internal sealed class VynxRuntime
     };
 
     private static double Divide(double left, double right) => right == 0 ? throw new VynxException("division by zero") : left / right;
+
+    private static object? GetNamedOrPositional(IReadOnlyList<object?> positional, IReadOnlyDictionary<string, object?> named, string name, int index)
+    {
+        if (named.TryGetValue(name, out var value))
+        {
+            if (index >= 0 && positional.Count > index) throw new VynxException($"argument '{name}' was supplied more than once");
+            return value;
+        }
+        return positional.Count > index ? positional[index] : null;
+    }
+
+    private static object? GetOptionalNamedOrPositional(IReadOnlyList<object?> positional, IReadOnlyDictionary<string, object?> named, string name, int index)
+        => GetNamedOrPositional(positional, named, name, index);
 
     private static int Compare(object? left, object? right)
     {
@@ -334,6 +463,8 @@ internal sealed class Scope(Scope? parent, string baseDirectory)
 
     public void Define(string name, object? value) => _values[name] = value;
 
+    public void SetLocal(string name, object? value) => _values[name] = value;
+
     public void Assign(string name, object? value)
     {
         if (_values.ContainsKey(name)) { _values[name] = value; return; }
@@ -364,5 +495,57 @@ internal sealed class BuiltinFunction(Func<IReadOnlyList<object?>, object?> invo
     public object? Invoke(IReadOnlyList<object?> arguments) => invoke(arguments);
 }
 
+internal sealed class NamedBuiltinFunction(Func<IReadOnlyList<object?>, IReadOnlyDictionary<string, object?>, object?> invoke)
+{
+    public object? Invoke(IReadOnlyList<object?> positional, IReadOnlyDictionary<string, object?> named) => invoke(positional, named);
+}
+
 internal sealed record UserFunction(string Kind, string Name, IReadOnlyList<string> Parameters, IReadOnlyList<VynxStatement> Body, Scope Closure);
 internal sealed class ReturnSignal(object? value) : Exception { public object? Value { get; } = value; }
+internal sealed class BreakSignal : Exception;
+internal sealed class ContinueSignal : Exception;
+
+internal sealed class ThreadResultValue(Func<object?> action, string? name, bool daemon)
+{
+    private Thread? _thread;
+    private object? _result;
+    private Exception? _exception;
+
+    public object? Result => _thread is { IsAlive: false } && _exception is null ? _result : null;
+    public bool IsAlive => _thread?.IsAlive ?? false;
+    public string? Name { get; } = name;
+    public bool Daemon { get; } = daemon;
+
+    public void Start()
+    {
+        if (_thread is not null) throw new VynxException("thread can only be started once");
+        _thread = new Thread(() =>
+        {
+            try { _result = action(); }
+            catch (Exception ex) { _exception = ex; }
+        }) { IsBackground = Daemon };
+        if (!string.IsNullOrWhiteSpace(Name)) _thread.Name = Name;
+        _thread.Start();
+    }
+
+    public void Join(double? timeoutSeconds = null)
+    {
+        if (_thread is null) throw new VynxException("thread has not been started");
+        if (timeoutSeconds is null) _thread.Join();
+        else _thread.Join(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds.Value, 0, int.MaxValue / 1000d)));
+    }
+
+    public object? GetMember(string name) => name switch
+    {
+        "result" => Result,
+        "exception" => _exception?.Message,
+        "name" => _thread?.Name ?? Name,
+        "daemon" => Daemon,
+        "group" => null,
+        "ident" => _thread?.ManagedThreadId,
+        "is_alive" => (BuiltinFunction)new(args => IsAlive),
+        "start" => (BuiltinFunction)new(args => { Start(); return null; }),
+        "join" => (BuiltinFunction)new(args => { Join(args.Count > 0 ? Convert.ToDouble(args[0], CultureInfo.InvariantCulture) : null); return null; }),
+        _ => throw new VynxException($"thread has no member '{name}'")
+    };
+}

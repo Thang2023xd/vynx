@@ -6,14 +6,19 @@ namespace Vynx;
 
 internal abstract record VynxStatement;
 internal sealed record BlockStatement(IReadOnlyList<VynxStatement> Body) : VynxStatement;
-internal sealed record LetStatement(string Name, VynxExpression Value, bool IsSet) : VynxStatement;
+internal sealed record LetStatement(string Name, VynxExpression Value, bool IsSet, bool IsImplicit = false) : VynxStatement;
 internal sealed record SayStatement(VynxExpression Value) : VynxStatement;
 internal sealed record AskStatement(string Name, VynxExpression Prompt, string? Type) : VynxStatement;
-internal sealed record UseStatement(string Module) : VynxStatement;
+internal sealed record UseStatement(string Module, string? Alias = null, string? Member = null) : VynxStatement;
 internal sealed record RepeatStatement(VynxExpression Count, IReadOnlyList<VynxStatement> Body) : VynxStatement;
+internal sealed record ForStatement(string Name, VynxExpression Values, IReadOnlyList<VynxStatement> Body) : VynxStatement;
+internal sealed record WhileStatement(VynxExpression Condition, IReadOnlyList<VynxStatement> Body) : VynxStatement;
 internal sealed record IfStatement(VynxExpression Condition, IReadOnlyList<VynxStatement> Then, IReadOnlyList<VynxStatement> Else) : VynxStatement;
 internal sealed record FunctionStatement(string Kind, string Name, IReadOnlyList<string> Parameters, IReadOnlyList<VynxStatement> Body) : VynxStatement;
 internal sealed record ReturnStatement(VynxExpression? Value) : VynxStatement;
+internal sealed record BreakStatement : VynxStatement;
+internal sealed record ContinueStatement : VynxStatement;
+internal sealed record PassStatement : VynxStatement;
 internal sealed record ExpressionStatement(VynxExpression Value) : VynxStatement;
 
 internal abstract record VynxExpression;
@@ -22,9 +27,12 @@ internal sealed record NameExpression(string Name) : VynxExpression;
 internal sealed record UnaryExpression(string Operator, VynxExpression Value) : VynxExpression;
 internal sealed record BinaryExpression(VynxExpression Left, string Operator, VynxExpression Right) : VynxExpression;
 internal sealed record CallExpression(VynxExpression Target, IReadOnlyList<VynxExpression> Arguments) : VynxExpression;
+internal sealed record NamedCallExpression(VynxExpression Target, IReadOnlyList<CallArgument> Arguments) : VynxExpression;
+internal sealed record CallArgument(string? Name, VynxExpression Value);
 internal sealed record MemberExpression(VynxExpression Target, string Name) : VynxExpression;
 internal sealed record IndexExpression(VynxExpression Target, VynxExpression Index) : VynxExpression;
 internal sealed record ListExpression(IReadOnlyList<VynxExpression> Items) : VynxExpression;
+internal sealed record DictionaryExpression(IReadOnlyList<(VynxExpression Key, VynxExpression Value)> Items) : VynxExpression;
 
 internal sealed class VynxParser
 {
@@ -82,7 +90,14 @@ internal sealed class VynxParser
         if (repeat.Success)
             return new RepeatStatement(Expression(repeat.Groups[1].Value, line), ParseChildBlock(line));
 
-        var function = Regex.Match(text, @"^(func|agent|tool)\s+([A-Za-z_]\w*)\s*\((.*?)\)\s*:$");
+        var forLoop = Regex.Match(text, @"^for\s+([A-Za-z_]\w*)\s+in\s+(.+):$");
+        if (forLoop.Success)
+            return new ForStatement(forLoop.Groups[1].Value, Expression(forLoop.Groups[2].Value, line), ParseChildBlock(line));
+
+        if (text.StartsWith("while ", StringComparison.Ordinal) && text.EndsWith(':'))
+            return new WhileStatement(Expression(text[6..^1], line), ParseChildBlock(line));
+
+        var function = Regex.Match(text, @"^(func|agent|tool|def)\s+([A-Za-z_]\w*)\s*\((.*?)\)\s*:$");
         if (function.Success)
         {
             var parameters = function.Groups[3].Value.Trim().Length == 0
@@ -90,21 +105,12 @@ internal sealed class VynxParser
                 : function.Groups[3].Value.Split(',').Select(x => x.Trim()).ToArray();
             if (parameters.Any(x => !Regex.IsMatch(x, @"^[A-Za-z_]\w*$"))) Error(line, "invalid parameter name");
             if (parameters.Distinct(StringComparer.Ordinal).Count() != parameters.Length) Error(line, "duplicate parameter name");
-            return new FunctionStatement(function.Groups[1].Value, function.Groups[2].Value, parameters, ParseChildBlock(line));
+            var kind = function.Groups[1].Value == "def" ? "func" : function.Groups[1].Value;
+            return new FunctionStatement(kind, function.Groups[2].Value, parameters, ParseChildBlock(line));
         }
 
-        if (text.StartsWith("if ", StringComparison.Ordinal) && text.EndsWith(':'))
-        {
-            var condition = Expression(text[3..^1], line);
-            var thenBody = ParseChildBlock(line);
-            List<VynxStatement> elseBody = [];
-            if (_index < _lines.Count && _lines[_index].Indent == indent && _lines[_index].Text == "else:")
-            {
-                var elseLine = _lines[_index++];
-                elseBody = ParseChildBlock(elseLine);
-            }
-            return new IfStatement(condition, thenBody, elseBody);
-        }
+        if ((text.StartsWith("if ", StringComparison.Ordinal) || text.StartsWith("elif ", StringComparison.Ordinal)) && text.EndsWith(':'))
+            return ParseIf(line, indent, text.StartsWith("elif ", StringComparison.Ordinal) ? 5 : 3);
 
         if (text.StartsWith("let ", StringComparison.Ordinal) || text.StartsWith("set ", StringComparison.Ordinal))
         {
@@ -112,6 +118,10 @@ internal sealed class VynxParser
             if (!assignment.Success) Error(line, "expected 'let name = value'");
             return new LetStatement(assignment.Groups[1].Value, Expression(assignment.Groups[2].Value, line), text.StartsWith("set ", StringComparison.Ordinal));
         }
+
+        var implicitAssignment = Regex.Match(text, @"^([A-Za-z_]\w*)\s*=(?!=)\s*(.+)$");
+        if (implicitAssignment.Success)
+            return new LetStatement(implicitAssignment.Groups[1].Value, Expression(implicitAssignment.Groups[2].Value, line), false, true);
 
         if (text.StartsWith("say ", StringComparison.Ordinal))
             return new SayStatement(Expression(text[4..], line));
@@ -124,13 +134,22 @@ internal sealed class VynxParser
             return new AskStatement(ask.Groups[1].Value, Expression(ask.Groups[2].Value, line), type);
         }
 
-        if (text.StartsWith("use ", StringComparison.Ordinal))
+        var fromImport = Regex.Match(text, @"^from\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+import\s+([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?$");
+        if (fromImport.Success)
+            return new UseStatement(fromImport.Groups[1].Value, fromImport.Groups[3].Success ? fromImport.Groups[3].Value : fromImport.Groups[2].Value, fromImport.Groups[2].Value);
+
+        if (text == "pass") return new PassStatement();
+        if (text.StartsWith("use ", StringComparison.Ordinal) || text.StartsWith("import ", StringComparison.Ordinal))
         {
-            var module = text[4..].Trim();
+            var import = Regex.Match(text, @"^(?:use|import)\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?$");
+            if (!import.Success) Error(line, "invalid module import");
+            var module = import.Groups[1].Value;
             if (!Regex.IsMatch(module, @"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$")) Error(line, "invalid module name");
-            return new UseStatement(module);
+            return new UseStatement(module, import.Groups[2].Success ? import.Groups[2].Value : null);
         }
 
+        if (text == "break") return new BreakStatement();
+        if (text == "continue") return new ContinueStatement();
         if (text == "return") return new ReturnStatement(null);
         if (text.StartsWith("return ", StringComparison.Ordinal)) return new ReturnStatement(Expression(text[7..], line));
         if (text.EndsWith(':')) Error(line, "unknown block statement");
@@ -142,6 +161,28 @@ internal sealed class VynxParser
         if (_index >= _lines.Count || _lines[_index].Indent <= parent.Indent)
             Error(parent, "expected an indented block after ':'");
         return ParseBlock(_lines[_index].Indent);
+    }
+
+    private IfStatement ParseIf(Line line, int indent, int conditionStart)
+    {
+        var condition = Expression(line.Text[conditionStart..^1], line);
+        var thenBody = ParseChildBlock(line);
+        List<VynxStatement> elseBody = [];
+        if (_index < _lines.Count && _lines[_index].Indent == indent)
+        {
+            var next = _lines[_index];
+            if (next.Text == "else:")
+            {
+                _index++;
+                elseBody = ParseChildBlock(next);
+            }
+            else if (next.Text.StartsWith("elif ", StringComparison.Ordinal) && next.Text.EndsWith(':'))
+            {
+                _index++;
+                elseBody.Add(ParseIf(next, indent, 5));
+            }
+        }
+        return new IfStatement(condition, thenBody, elseBody);
     }
 
     private VynxExpression Expression(string text, Line line)
@@ -169,7 +210,7 @@ internal sealed class VynxParser
     }
 }
 
-internal enum ExprTokenKind { End, Identifier, Number, String, Operator, LeftParen, RightParen, LeftBracket, RightBracket, Comma, Dot }
+internal enum ExprTokenKind { End, Identifier, Number, String, Operator, LeftParen, RightParen, LeftBracket, RightBracket, LeftBrace, RightBrace, Colon, Comma, Dot }
 internal sealed record ExprToken(ExprTokenKind Kind, string Text, int Position);
 
 internal sealed class ExpressionParser
@@ -201,9 +242,9 @@ internal sealed class ExpressionParser
             case ExprTokenKind.Identifier:
                 left = token.Text switch
                 {
-                    "true" => new LiteralExpression(true),
-                    "false" => new LiteralExpression(false),
-                    "null" => new LiteralExpression(null),
+                    "true" or "True" => new LiteralExpression(true),
+                    "false" or "False" => new LiteralExpression(false),
+                    "null" or "None" => new LiteralExpression(null),
                     "not" => new UnaryExpression("not", ParseExpression(7)),
                     _ => new NameExpression(token.Text)
                 };
@@ -212,11 +253,36 @@ internal sealed class ExpressionParser
                 left = new UnaryExpression(token.Text, ParseExpression(7));
                 break;
             case ExprTokenKind.LeftParen:
-                left = ParseExpression(0);
-                Expect(ExprTokenKind.RightParen, ")");
+                if (Current.Kind == ExprTokenKind.RightParen)
+                {
+                    Take();
+                    left = new ListExpression([]);
+                    break;
+                }
+                var first = ParseExpression(0);
+                if (Current.Kind == ExprTokenKind.Comma)
+                {
+                    var tupleItems = new List<VynxExpression> { first };
+                    while (Current.Kind == ExprTokenKind.Comma)
+                    {
+                        Take();
+                        if (Current.Kind == ExprTokenKind.RightParen) break;
+                        tupleItems.Add(ParseExpression(0));
+                    }
+                    Expect(ExprTokenKind.RightParen, ")");
+                    left = new ListExpression(tupleItems);
+                }
+                else
+                {
+                    Expect(ExprTokenKind.RightParen, ")");
+                    left = first;
+                }
                 break;
             case ExprTokenKind.LeftBracket:
                 left = ParseList();
+                break;
+            case ExprTokenKind.LeftBrace:
+                left = ParseDictionary();
                 break;
             default:
                 throw new VynxException($"expected a value at column {token.Position + 1}");
@@ -227,18 +293,24 @@ internal sealed class ExpressionParser
             if (Current.Kind == ExprTokenKind.LeftParen && 9 >= minimumBindingPower)
             {
                 Take();
-                var args = new List<VynxExpression>();
+                var args = new List<CallArgument>();
                 if (Current.Kind != ExprTokenKind.RightParen)
                 {
                     do
                     {
-                        args.Add(ParseExpression(0));
+                        string? name = null;
+                        if (Current.Kind == ExprTokenKind.Identifier && Peek(1).Kind == ExprTokenKind.Operator && Peek(1).Text == "=")
+                        {
+                            name = Take().Text;
+                            Take();
+                        }
+                        args.Add(new CallArgument(name, ParseExpression(0)));
                         if (Current.Kind != ExprTokenKind.Comma) break;
                         Take();
                     } while (Current.Kind != ExprTokenKind.RightParen);
                 }
                 Expect(ExprTokenKind.RightParen, ")");
-                left = new CallExpression(left, args);
+                left = new NamedCallExpression(left, args);
                 continue;
             }
             if (Current.Kind == ExprTokenKind.Dot && 9 >= minimumBindingPower)
@@ -283,6 +355,25 @@ internal sealed class ExpressionParser
         return new ListExpression(items);
     }
 
+    private VynxExpression ParseDictionary()
+    {
+        var items = new List<(VynxExpression Key, VynxExpression Value)>();
+        if (Current.Kind != ExprTokenKind.RightBrace)
+        {
+            do
+            {
+                var key = ParseExpression(0);
+                Expect(ExprTokenKind.Colon, ":");
+                var value = ParseExpression(0);
+                items.Add((key, value));
+                if (Current.Kind != ExprTokenKind.Comma) break;
+                Take();
+            } while (Current.Kind != ExprTokenKind.RightBrace);
+        }
+        Expect(ExprTokenKind.RightBrace, "}");
+        return new DictionaryExpression(items);
+    }
+
     private static int BindingPower(string op, ExprToken token)
     {
         if (token.Kind == ExprTokenKind.Identifier && (op is "or" or "and")) return op == "or" ? 1 : 2;
@@ -297,6 +388,7 @@ internal sealed class ExpressionParser
     }
 
     private ExprToken Current => _tokens[_index];
+    private ExprToken Peek(int offset) => _tokens[Math.Min(_index + offset, _tokens.Count - 1)];
     private ExprToken Take() => _tokens[_index++];
     private ExprToken Expect(ExprTokenKind kind, string label)
     {
@@ -363,9 +455,12 @@ internal sealed class ExpressionParser
                 ')' => ExprTokenKind.RightParen,
                 '[' => ExprTokenKind.LeftBracket,
                 ']' => ExprTokenKind.RightBracket,
+                '{' => ExprTokenKind.LeftBrace,
+                '}' => ExprTokenKind.RightBrace,
+                ':' => ExprTokenKind.Colon,
                 ',' => ExprTokenKind.Comma,
                 '.' => ExprTokenKind.Dot,
-                '+' or '-' or '*' or '/' or '%' or '<' or '>' => ExprTokenKind.Operator,
+                '+' or '-' or '*' or '/' or '%' or '<' or '>' or '=' => ExprTokenKind.Operator,
                 _ => throw new VynxException($"unexpected character '{ch}' at column {i + 1}")
             };
             tokens.Add(new ExprToken(kind, ch.ToString(), i));

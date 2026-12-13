@@ -41,6 +41,15 @@ internal static class ProjectEnvironment
 
     public static string PackagesPath(string path) => Path.Combine(Resolve(path), "packages");
 
+    public static bool IsInstalled(string envPath, string packageName)
+    {
+        if (!Exists(envPath)) return false;
+        var normalized = packageName.Replace('_', '-');
+        return Directory.EnumerateDirectories(Path.Combine(Resolve(envPath), "packages"))
+            .Select(path => ReadManifest(path, allowImplicit: false))
+            .Any(package => string.Equals(package.Name, normalized, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static IReadOnlyList<InstalledPackage> List(string envPath)
     {
         var root = Resolve(envPath);
@@ -76,7 +85,13 @@ internal static class ProjectEnvironment
         Directory.CreateDirectory(staged);
         try
         {
-            if (Directory.Exists(packageSource)) CopyDirectory(packageSource, staged);
+            if (IsBundledPackage(packageSource))
+            {
+                var bundledManifest = new PackageManifest("save-thread-result", "0.1.1-vynx.1", "main.vx");
+                File.WriteAllText(Path.Combine(staged, PackageManifestFile), JsonSerializer.Serialize(bundledManifest, JsonOptions));
+                File.WriteAllText(Path.Combine(staged, "main.vx"), "# Native thread result support is built into the Vynx runtime.\n");
+            }
+            else if (Directory.Exists(packageSource)) CopyDirectory(packageSource, staged);
             else if (File.Exists(packageSource) && packageSource.EndsWith(".vxpkg", StringComparison.OrdinalIgnoreCase)) ExtractPackage(packageSource, staged);
             else throw new VynxException($"package source not found or unsupported: {source}");
 
@@ -178,6 +193,22 @@ internal static class ProjectEnvironment
         if (!Regex.IsMatch(name, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")) throw new VynxException($"invalid package name '{name}'");
     }
 
+    private static bool IsBundledPackage(string source)
+    {
+        var name = source.Trim();
+        var versionSeparator = name.IndexOf("==", StringComparison.Ordinal);
+        if (versionSeparator >= 0)
+        {
+            if (!name[..versionSeparator].Replace('_', '-').Equals("save-thread-result", StringComparison.OrdinalIgnoreCase)) return false;
+            var requestedVersion = name[(versionSeparator + 2)..];
+            if (requestedVersion is not "0.1.1.post1" and not "0.1.1-vynx.1")
+                throw new VynxException($"save-thread-result compatibility package version '{requestedVersion}' is unavailable");
+            name = name[..versionSeparator];
+        }
+        return name.Equals("save-thread-result", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("save_thread_result", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void ExtractPackage(string archive, string destination)
     {
         using var zip = ZipFile.OpenRead(archive);
@@ -274,8 +305,9 @@ internal static class VixCli
         if (values.Count == 0 || values[0] is "help" or "--help")
         {
             Console.WriteLine("Vix - Vynx package manager");
-            Console.WriteLine("Usage: vix [--env PATH] <install|list|remove|pack>");
-            Console.WriteLine("Packages are local folders or .vxpkg archives.");
+            Console.WriteLine("Usage: vix [--env PATH] <install|list|uninstall|pack>");
+            Console.WriteLine("Install from the built-in catalog, a folder, a .vxpkg archive, or an HTTPS URL.");
+            Console.WriteLine("Bundled compatibility package: save-thread-result");
             return 0;
         }
         if (!ProjectEnvironment.Exists(envPath)) ProjectEnvironment.Create(envPath);

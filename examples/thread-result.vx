@@ -1,0 +1,9 @@
+from save_thread_result import ThreadWithResult
+
+func add(left, right):
+    return left + right
+
+worker = ThreadWithResult(target=add, args=(20, 22), kwargs={})
+worker.start()
+worker.join()
+print(worker.result)

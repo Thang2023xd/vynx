@@ -11,4 +11,5 @@ vynx.exe vm run .vynxvm .\main.vx
 ```
 
 The environment can be named explicitly with `vm create <path>`. Use that same
-path with `vm run` and Vix's `--env` option.
+path with `vm run` and Vix's `--env` option. A regular `vynx run file.vx` uses
+`.vynxvm` in the current project automatically when that environment exists.

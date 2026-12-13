@@ -53,10 +53,12 @@ Vix packages are folders with `Vynx.Package.json` and a `.vx` entry file, or
 
 The current runtime supports the core Vynx syntax used by older files:
 `let`, `say`, `ask`, `repeat`, `use`, and `func`, as well as `if`/`else` blocks.
-Some older `.vx` files also contain raw statements and expressions accepted by
-the former translator. The current parser does not support those automatically;
-port them to the syntax and modules documented here. The current runtime only
-loads its built-in modules and Vynx packages.
+Common additional forms are supported too: bare assignments, `print(...)`,
+`import`/`from ... import ...`, `def`, `for`, `while`, `elif`, tuple and
+dictionary literals, keyword arguments, `break`, `continue`, and `pass`. Older
+files may still use statements or modules outside this compatibility set; port
+those to Vynx syntax or a Vynx package. The runtime loads built-in modules and
+Vynx packages.
 
 ## Build
 
@@ -72,6 +74,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## Continuous builds
 
-GitHub Actions builds both Windows executables on pushes and pull requests to
-`main`. Each run uploads a `vynx-windows-x64` artifact. Pushing a `v*` tag also
-publishes the executables and license notices as a GitHub Release.
+GitHub Actions builds both Windows executables and `dist\setup.exe` on pushes
+and pull requests to `main`, then uploads a `vynx-windows-x64` artifact.
+Pushing a `v*` tag also publishes `setup.exe` as a GitHub Release asset.

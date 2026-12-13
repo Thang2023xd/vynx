@@ -74,7 +74,8 @@ internal static class Program
         var path = Path.GetFullPath(fileName);
         if (!File.Exists(path)) throw new VynxException($"File not found: {path}");
         var source = File.ReadAllText(path, Encoding.UTF8);
-        return RunSource(source, path, envPath, scriptArgs);
+        var activeEnvironment = envPath ?? (ProjectEnvironment.Exists(".vynxvm") ? ".vynxvm" : null);
+        return RunSource(source, path, activeEnvironment, scriptArgs);
     }
 
     internal static int RunSource(string source, string fileName, string? envPath, string[]? scriptArgs = null)
@@ -116,7 +117,7 @@ internal static class Program
         Console.WriteLine("  vynx check <file.vx>         Check source syntax");
         Console.WriteLine("  vynx -c <code>               Run inline Vynx code");
         Console.WriteLine("  vynx vm <command>            Manage a project environment");
-        Console.WriteLine("  vynx vix <command>           Manage Vynx packages");
+        Console.WriteLine("  vynx vix <command>           Manage Vynx-native packages");
     }
 }
 
