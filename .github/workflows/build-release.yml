@@ -1,4 +1,4 @@
-﻿name: Build and release Vynx
+name: Build and release Vynx
 
 on:
   push:
@@ -41,7 +41,7 @@ jobs:
       contents: write
     steps:
       - name: Download Windows build
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: vynx-windows-x64
           path: dist
