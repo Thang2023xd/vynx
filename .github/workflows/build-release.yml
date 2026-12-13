@@ -32,10 +32,11 @@ jobs:
 
       - name: Build setup.exe
         shell: pwsh
+        working-directory: installer
         run: |
           $version = "0.6.0"
           if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') { $version = $Matches[1] }
-          & makensis "/DAppVersion=$version" installer/vynx.nsi
+          & makensis "/DAppVersion=$version" vynx.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build artifact

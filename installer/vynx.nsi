@@ -15,7 +15,7 @@ ${StrRep}
 !define AppName "Vynx Suite"
 !define AppPublisher "Thang2023xd"
 !define AppId "{7D2C904B-29E7-4E4D-94E6-BA00D5B28F16}"
-!define RepoRoot "${__FILEDIR__}\\.."
+!define RepoRoot ".."
 
 Name "${AppName}"
 Caption "${AppName} Setup"
