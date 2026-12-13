@@ -32,11 +32,31 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
-          languages: csharp, python
+          languages: csharp
           build-mode: manual
 
       - name: Build for analysis
         run: dotnet build Vynx.csproj -c Release
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+
+  analyze-python:
+    name: Analyze compatibility source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: python
+          build-mode: none
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4
