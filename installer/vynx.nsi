@@ -6,7 +6,7 @@ ManifestDPIAware true
 !include "StrFunc.nsh"
 !include "WinMessages.nsh"
 ${StrStr}
-${StrRep}
+${UnStrRep}
 
 !ifndef AppVersion
   !define AppVersion "0.6.0"
@@ -94,8 +94,8 @@ Function un.RemoveInstallPath
     ReadRegStr $0 HKCU "Environment" "Path"
     StrCpy $1 ";$0;"
     StrCpy $2 ";$INSTDIR;"
-    ${StrRep} $1 $1 $2 ";"
-    ${StrRep} $1 $1 ";;" ";"
+    ${UnStrRep} $1 $1 $2 ";"
+    ${UnStrRep} $1 $1 ";;" ";"
     StrCpy $2 $1 1
     ${If} $2 == ";"
       StrCpy $1 $1 "" 1
