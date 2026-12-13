@@ -15,10 +15,11 @@ ${StrRep}
 !define AppName "Vynx Suite"
 !define AppPublisher "Thang2023xd"
 !define AppId "{7D2C904B-29E7-4E4D-94E6-BA00D5B28F16}"
+!define RepoRoot "${__FILEDIR__}\\.."
 
 Name "${AppName}"
 Caption "${AppName} Setup"
-OutFile "dist\setup.exe"
+OutFile "${RepoRoot}\dist\setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Vynx"
 InstallDirRegKey HKCU "Software\VynxSuite" "InstallDir"
 RequestExecutionLevel user
@@ -30,14 +31,14 @@ VIAddVersionKey "ProductVersion" "${AppVersion}"
 VIAddVersionKey "CompanyName" "${AppPublisher}"
 VIAddVersionKey "FileDescription" "${AppName} Setup"
 
-!define MUI_ICON "assets\vynx.ico"
-!define MUI_UNICON "assets\vynx.ico"
+!define MUI_ICON "${RepoRoot}\assets\vynx.ico"
+!define MUI_UNICON "${RepoRoot}\assets\vynx.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\vynx.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "--help"
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "LICENSE"
+!insertmacro MUI_PAGE_LICENSE "${RepoRoot}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -51,9 +52,9 @@ Section "Vynx Suite (required)" SecMain
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "dist\vynx.exe"
-  File "dist\vix.exe"
-  File /r "dist\licenses\*"
+  File "${RepoRoot}\dist\vynx.exe"
+  File "${RepoRoot}\dist\vix.exe"
+  File /r "${RepoRoot}\dist\licenses\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\VynxSuite" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VynxSuite" "DisplayName" "${AppName}"
